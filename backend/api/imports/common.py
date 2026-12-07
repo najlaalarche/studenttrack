@@ -47,7 +47,7 @@ def cle_colonne(h) -> str:
 
 
 def html_credentials(prenom: str, nom: str, email: str, mot_de_passe: str, reset: bool = False,
-                     role: str = "Professeur", temporaire: bool = False) -> str:
+                     role: str = "Étudiant", temporaire: bool = False) -> str:
     conseil = ("Ce mot de passe est <strong>temporaire</strong> : vous devrez en choisir un nouveau"
                " à votre première connexion." if temporaire
                else "Nous vous recommandons de conserver ce mot de passe en lieu sûr.")
@@ -77,6 +77,21 @@ def html_credentials(prenom: str, nom: str, email: str, mot_de_passe: str, reset
   <hr style="border:none;border-top:1px solid #E2E8F0;margin:24px 0">
   <p style="color:#94a3b8;font-size:11px">Service de la Scolarité — ESITH Casablanca — StudentTrack</p>
 </div>"""
+
+
+# ── Import vide ───────────────────────────────────────────────────────────────
+
+MSG_IMPORT_VIDE = "Aucune ligne importée — vérifiez le format du fichier"
+
+
+def signaler_import_vide(stats: dict, nb_lignes: int) -> dict:
+    """Ajoute lignes_importees ; si 0 ligne insérée/mise à jour, aucune_ligne_importee + avertissement
+    (l'interface affiche alors un avertissement rouge au lieu du message de succès)."""
+    stats["lignes_importees"] = int(nb_lignes or 0)
+    if not stats["lignes_importees"]:
+        stats["aucune_ligne_importee"] = True
+        stats["avertissement"] = MSG_IMPORT_VIDE
+    return stats
 
 
 # ── Fichiers uploadés ─────────────────────────────────────────────────────────

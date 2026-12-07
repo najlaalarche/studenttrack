@@ -155,7 +155,7 @@ def creer_etudiants(conn, comptes: list[dict]) -> list[dict]:
     for c in comptes:
         et = next((e for e in etudiants if e["email"] == c["email"]), None)
         if et:
-            conn.execute("UPDATE users SET id_etudiant=? WHERE email=?", (et["id"], c["email"]))
+            conn.execute("UPDATE users SET id_etudiant=? WHERE email=? AND id_etudiant IS NOT NULL", (et["id"], c["email"]))
         else:
             print(f"  [!] compte {c['email']} non rattaché (filière {c['code']} hors simulation)")
     conn.commit()

@@ -13,7 +13,7 @@ import pandas as pd
 from flask import jsonify
 
 from backend.api.auth import require_auth, require_role
-from backend.api.imports.common import CACHE, db, traiter_fichier_xlsx
+from backend.api.imports.common import CACHE, db, signaler_import_vide, traiter_fichier_xlsx
 
 _COLONNES = {
     "filiere": "filiere", "niveau": "niveau", "semestre": "semestre", "module": "module",
@@ -135,4 +135,4 @@ def import_modules_route():
     if err:
         return err
     CACHE["data"] = None  # les taux d'absence dépendent du volume horaire des modules
-    return jsonify(stats)
+    return jsonify(signaler_import_vide(stats, stats["modules_ajoutes"] + stats["modules_mis_a_jour"]))

@@ -7,20 +7,14 @@ Taux semaine N = Σ heures d'absence S1→N / Σ heures planifiées du groupe S1
   - seules les semaines présentes dans le planning du groupe sont comptées
 Taux de présence = 100 - taux d'absence.
 """
-import re
 import sqlite3
 from collections import defaultdict
 from datetime import date
 
 from backend.database.groupe import ensure_groupe_column
-from backend.database.import_planning import ensure_planning_schema, get_date_debut, numero_semaine
-
-_SEPARATEURS_GROUPES = re.compile(r"[,;/+]")
-
-
-def _groupes_seance(groupe: str) -> set[str]:
-    """Une séance commune peut lister plusieurs groupes ('IMS2G1, IMS2G2')."""
-    return {g.strip().upper() for g in _SEPARATEURS_GROUPES.split(groupe or "") if g.strip()}
+from backend.database.import_planning import (
+    ensure_planning_schema, get_date_debut, groupes_seance, numero_semaine,
+)
 
 
 def taux_absence_cumulatif(conn: sqlite3.Connection, id_etudiant: int, _schema_ok: bool = False) -> dict | None:
@@ -42,7 +36,7 @@ def taux_absence_cumulatif(conn: sqlite3.Connection, id_etudiant: int, _schema_o
             " WHERE groupe = ? OR groupe LIKE ?",
             (groupe, f"%{groupe}%"),
         ).fetchall():
-            if groupe in _groupes_seance(groupes):
+            if groupe in groupes_seance(groupes):
                 planifie[semaine] += duree or 0
 
     absent = defaultdict(lambda: defaultdict(float))  # semaine -> module -> heures

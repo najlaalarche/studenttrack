@@ -10,9 +10,9 @@ from flask import jsonify, request
 
 from backend.agent.ia_agent import envoyer_alerte_auto
 from backend.api.auth import require_auth, require_role
-from backend.api.imports.common import CACHE, db, gen_email
+from backend.api.imports.common import CACHE, db, signaler_import_vide
 from backend.database.groupe import ensure_groupe_column, groupe_depuis_cursus
-from backend.database.import_notes import cle_nom, id_inscription_provisoire
+from backend.database.import_notes import cle_nom
 
 
 def _cellule(row, col: str) -> str:
@@ -125,9 +125,8 @@ def import_absences_csv():
         "lignes_traitees": 0,
         "absences_ajoutees": 0,
         "doublons_ignores": 0,
-        "etudiants_crees_auto": [],                  # [{prenom, nom}]
-        "etudiants_non_crees_filiere_inconnue": [],  # [{id_inscr, nom, prenom, session_programme}]
-        "etudiants_homonymes": [],                   # [{nom, prenom, session_programme}] — lignes ignorées
+        "erreurs": [],                               # étudiants non trouvés (une ligne par étudiant)
+        "etudiants_homonymes": [],                  # [{nom, prenom, session_programme}] — lignes ignorées
         "modules_crees": [],
         "alertes_declenchees": 0,
         "emails_envoyes": 0,
@@ -189,42 +188,12 @@ def import_absences_csv():
                 et["id_inscriptionsessionprogramme"] = int(id_inscr)
                 conn.commit()
         else:
-            id_filiere_auto = _find_filiere_for_csv(conn, sp_csv, cursus_csv)
-            if id_filiere_auto is None:
-                if not any(x["nom"] == nom_csv and x["prenom"] == prenom_csv
-                           for x in stats["etudiants_non_crees_filiere_inconnue"]):
-                    stats["etudiants_non_crees_filiere_inconnue"].append({
-                        "id_inscr": id_inscr, "nom": nom_csv, "prenom": prenom_csv,
-                        "session_programme": sp_csv,
-                    })
-                continue
-
-            # id Konosys réel s'il est libre, sinon id provisoire (colonne NOT NULL UNIQUE)
-            if id_inscr.isdigit() and not conn.execute(
-                "SELECT 1 FROM etudiants WHERE id_inscriptionsessionprogramme=?", (int(id_inscr),)
-            ).fetchone():
-                id_insc_db = int(id_inscr)
-            else:
-                id_insc_db = id_inscription_provisoire(conn)
-
-            email_auto = gen_email(prenom_csv, nom_csv)
-            if conn.execute("SELECT 1 FROM etudiants WHERE email=?", (email_auto,)).fetchone():
-                stats["etudiants_homonymes"].append({"nom": nom_csv, "prenom": prenom_csv,
-                                                     "session_programme": f"email {email_auto} déjà utilisé"})
-                continue
-            cur_ins = conn.execute(
-                "INSERT INTO etudiants"
-                " (id_inscriptionsessionprogramme, nom, prenom, email, id_filiere, session_programme, cursus, groupe)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (id_insc_db, nom_csv, prenom_csv, email_auto,
-                 id_filiere_auto, sp_csv or None, cursus_csv or None,
-                 groupe_depuis_cursus(cursus_csv, sp_csv)),
-            )
-            conn.commit()
-            et = {"id": cur_ins.lastrowid, "id_filiere": id_filiere_auto,
-                  "id_inscriptionsessionprogramme": id_insc_db}
-            index_noms[cle_nom(nom_csv, prenom_csv)] = [et]
-            stats["etudiants_crees_auto"].append({"prenom": prenom_csv, "nom": nom_csv})
+            # Étudiant inconnu : jamais créé ici, il doit venir du CSV étudiants
+            erreur = (f"Étudiant non trouvé : {prenom_csv} {nom_csv}"
+                      " — importez d'abord les étudiants via le CSV étudiant")
+            if erreur not in stats["erreurs"]:
+                stats["erreurs"].append(erreur)
+            continue
 
         id_etudiant = int(et["id"])
         id_filiere  = et["id_filiere"]
@@ -336,4 +305,4 @@ def import_absences_csv():
 
     conn.close()
     CACHE["data"] = None
-    return jsonify(stats)
+    return jsonify(signaler_import_vide(stats, stats["absences_ajoutees"]))

@@ -5,7 +5,7 @@ from datetime import datetime
 from flask import jsonify, request
 
 from backend.api.auth import require_auth, require_role
-from backend.api.imports.common import traiter_fichier_xlsx
+from backend.api.imports.common import signaler_import_vide, traiter_fichier_xlsx
 from backend.database.import_planning import import_planning
 
 
@@ -19,4 +19,4 @@ def import_planning_route():
         except ValueError:
             return jsonify({"error": "Date de début invalide (format AAAA-MM-JJ)"}), 400
     stats, err = traiter_fichier_xlsx(lambda path, _nom: import_planning(path, date_debut))
-    return err or jsonify(stats)
+    return err or jsonify(signaler_import_vide(stats, stats["seances_ajoutees"]))

@@ -133,23 +133,14 @@ function ImportAbsences() {
       <ImportControls file={file} imp={imp} onImport={() => imp.run("/api/import-absences-csv", file)} />
 
       {result && (
-        <ResultCard title="✓ Import terminé">
+        <ResultCard title="✓ Import terminé" result={result}>
           <ResultLine icon="📄" label="Lignes traitées" value={result.lignes_traitees} color="#1e293b" />
           <ResultLine icon="➕" label="Nouvelles absences ajoutées" value={result.absences_ajoutees} color="#1a3a6b" />
           <ResultLine icon="⏭" label="Doublons ignorés" value={result.doublons_ignores} color="#64748b" />
 
-          {result.etudiants_crees_auto?.length > 0 && (
-            <InfoCard tone="green" title={`✓ ${result.etudiants_crees_auto.length} nouvel(s) étudiant(s) créé(s) automatiquement`}>
-              {result.etudiants_crees_auto.map((e, i) => <div key={i}>→ {e.prenom} {e.nom}</div>)}
-            </InfoCard>
-          )}
-
-          {result.etudiants_non_crees_filiere_inconnue?.length > 0 && (
-            <InfoCard tone="amber" title={`⚠ ${result.etudiants_non_crees_filiere_inconnue.length} étudiant(s) non créé(s) — filière introuvable`}>
-              {result.etudiants_non_crees_filiere_inconnue.map((e, i) => (
-                <div key={i}>{e.prenom} {e.nom} · {e.session_programme || "SessionProgramme manquant"}</div>
-              ))}
-              <div style={{ marginTop: 4 }}>→ Créez-les manuellement dans <strong>Gestion Étudiants</strong></div>
+          {result.erreurs?.length > 0 && (
+            <InfoCard tone="red" title={`⚠ ${result.erreurs.length} étudiant(s) non trouvé(s) — absences non importées`}>
+              {result.erreurs.map((msg, i) => <div key={i}>{msg}</div>)}
             </InfoCard>
           )}
 
@@ -234,7 +225,7 @@ function ImportPerformance() {
       <ImportControls file={file} imp={imp} onImport={() => imp.run("/api/import-performance", file, { annee_scolaire: annee })} />
 
       {result && (
-        <ResultCard title={`✓ Import des moyennes terminé — ${result.annee_scolaire}`}>
+        <ResultCard title={`✓ Import des moyennes terminé — ${result.annee_scolaire}`} result={result}>
           <ResultLine icon="📄" label="Lignes traitées" value={result.lignes_traitees} color="#1e293b" />
           <ResultLine icon="➕" label="Moyennes ajoutées" value={result.ajoutees} color="#1a3a6b" />
           <ResultLine icon="↻" label="Moyennes mises à jour" value={result.mises_a_jour} color="#64748b" />
@@ -387,10 +378,17 @@ export function ImportControls({ file, imp, onImport }) {
   );
 }
 
-export function ResultCard({ title, children }) {
+export const MSG_IMPORT_VIDE = "Aucune ligne importée — vérifiez le format du fichier";
+
+// result.aucune_ligne_importee (renvoyé par l'API quand 0 ligne a été insérée) : avertissement
+// rouge à la place du titre de succès ; le détail (lignes traitées, erreurs…) reste affiché.
+export function ResultCard({ title, result, children }) {
+  const vide = result?.aucune_ligne_importee;
   return (
-    <div style={{ marginTop: 24, backgroundColor: "#fff", border: "1px solid #E2E8F0", borderRadius: 8, padding: 24, boxShadow: "0 1px 3px rgba(0,0,0,0.08)" }}>
-      <div style={{ fontSize: 15, fontWeight: 700, color: "#5a9e14", marginBottom: 20 }}>{title}</div>
+    <div style={{ marginTop: 24, backgroundColor: vide ? "#fef2f2" : "#fff", border: `1px solid ${vide ? "#fecaca" : "#E2E8F0"}`, borderRadius: 8, padding: 24, boxShadow: "0 1px 3px rgba(0,0,0,0.08)" }}>
+      <div style={{ fontSize: 15, fontWeight: 700, color: vide ? "#dc2626" : "#5a9e14", marginBottom: 20 }}>
+        {vide ? `⚠ ${result.avertissement || MSG_IMPORT_VIDE}` : title}
+      </div>
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>{children}</div>
     </div>
   );

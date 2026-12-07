@@ -5,7 +5,8 @@ const NAV = [
   { key: "importation",          icon: "↑", label: "Importation CSV" },
   { key: "import-planning",      icon: "▦", label: "Import Planning" },
   { key: "gestion-etudiants",    icon: "✦", label: "Gestion Étudiants" },
-  { key: "gestion-professeurs",  icon: "◆", label: "Gestion Professeurs" },
+  { key: "gestion-chefs",        icon: "◆", label: "Gestion des chefs de filière" },
+  { key: "gestion-admins",       icon: "⚿", label: "Comptes Admin" },
   { key: "sync",                 icon: "↻", label: "Synchronisation" },
 ];
 

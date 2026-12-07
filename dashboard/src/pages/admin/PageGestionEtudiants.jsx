@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback, useRef } from "react";
 import { apiFetch, importEtudiantsCsv } from "../../api.js";
+import { MSG_IMPORT_VIDE } from "./PageImportation.jsx";
 
 const BASE = "http://localhost:5050";
 const LIMIT = 20;
@@ -36,8 +37,8 @@ function genEmail(prenom, nom) {
 }
 
 export default function PageGestionEtudiants() {
-  const [filieres, setFilieres] = useState([]);      // [{id, code, niveau, nom}] — 27 entrées
-  const [form, setForm] = useState({ nom: "", prenom: "", id_inscr: "", filiere_id: "", cursus: "" });
+  const FORM_VIDE = { nom: "", prenom: "", groupe: "" };
+  const [form, setForm] = useState(FORM_VIDE);
   const [msg, setMsg]     = useState(null);
   const [saving, setSaving] = useState(false);
 
@@ -54,14 +55,6 @@ export default function PageGestionEtudiants() {
   const totalPages = Math.max(1, Math.ceil(total / LIMIT));
   const emailGenere = genEmail(form.prenom, form.nom);
 
-  // Charge les 27 filières comme options de session
-  useEffect(() => {
-    apiFetch(`${BASE}/api/session-programmes`)
-      .then(r => r.json())
-      .then(data => setFilieres(Array.isArray(data) ? data : []))
-      .catch(() => {});
-  }, []);
-
   const loadList = useCallback(() => {
     setLoadingList(true);
     apiFetch(`${BASE}/api/etudiants/paginated?page=${page}&limit=${LIMIT}&search=${encodeURIComponent(search)}`)
@@ -73,8 +66,6 @@ export default function PageGestionEtudiants() {
 
   useEffect(() => { loadList(); }, [loadList]);
 
-  const selectedFiliere = filieres.find(f => String(f.id) === String(form.filiere_id)) || null;
-
   function field(key) {
     return {
       value: form[key],
@@ -84,15 +75,12 @@ export default function PageGestionEtudiants() {
 
   async function handleAdd(e) {
     e.preventDefault();
-    if (!form.nom.trim() || !form.prenom.trim()) {
-      setMsg({ type: "error", text: "Nom et prénom sont requis." });
+    if (!form.nom.trim() || !form.prenom.trim() || !form.groupe.trim()) {
+      setMsg({ type: "error", text: "Nom, prénom et groupe sont requis." });
       return;
     }
     setSaving(true);
     setMsg(null);
-    const sessionProg = selectedFiliere
-      ? `${selectedFiliere.code} ${selectedFiliere.niveau}`
-      : "";
     try {
       const res = await apiFetch(`${BASE}/api/etudiants/ajouter`, {
         method: "POST",
@@ -100,24 +88,16 @@ export default function PageGestionEtudiants() {
         body: JSON.stringify({
           nom: form.nom.trim(),
           prenom: form.prenom.trim(),
-          id_inscriptionsessionprogramme: form.id_inscr.trim(),
-          id_filiere: form.filiere_id ? parseInt(form.filiere_id) : null,
-          session_programme: sessionProg,
-          cursus: form.cursus.trim(),
+          groupe: form.groupe.trim(),
         }),
       }).then(r => r.json());
 
-      if (res.exists) {
-        const et = res.etudiant_existant;
-        setMsg({
-          type: "warn",
-          text: `⚠ Cet ID existe déjà pour ${et.prenom} ${et.nom}.`,
-          existant: et,
-        });
-      } else if (res.success) {
+      if (res.success) {
         const et = res.etudiant;
-        setMsg({ type: "success", text: `✓ Étudiant ajouté : ${et.prenom} ${et.nom} (${et.email})` });
-        setForm({ nom: "", prenom: "", id_inscr: "", filiere_id: "", cursus: "" });
+        setMsg(res.avertissement
+          ? { type: "warn", text: `✓ Étudiant ajouté : ${et.prenom} ${et.nom} (${et.email}) — ⚠ ${res.avertissement}` }
+          : { type: "success", text: `✓ Étudiant ajouté : ${et.prenom} ${et.nom} (${et.email}) · ${et.groupe}` });
+        setForm(FORM_VIDE);
         setPage(1);
         loadList();
       } else {
@@ -125,33 +105,6 @@ export default function PageGestionEtudiants() {
       }
     } catch {
       setMsg({ type: "error", text: "Erreur de connexion au serveur." });
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function handleForceUpdate(existant) {
-    setSaving(true);
-    try {
-      const res = await apiFetch(`${BASE}/api/etudiants/${existant.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          nom: form.nom.trim(),
-          prenom: form.prenom.trim(),
-          session_programme: form.session,
-          cursus: form.cursus.trim(),
-        }),
-      }).then(r => r.json());
-      if (res.success) {
-        setMsg({ type: "success", text: `✓ Étudiant mis à jour (ID ${existant.id})` });
-        setForm({ nom: "", prenom: "", id_inscr: "", filiere_id: "", cursus: "" });
-        loadList();
-      } else {
-        setMsg({ type: "error", text: res.error || "Erreur de mise à jour" });
-      }
-    } catch {
-      setMsg({ type: "error", text: "Erreur de connexion." });
     } finally {
       setSaving(false);
     }
@@ -216,18 +169,22 @@ export default function PageGestionEtudiants() {
       {importResult && (
         <div style={{
           marginBottom: 20, padding: "12px 16px", borderRadius: 6, fontSize: 13, position: "relative",
-          backgroundColor: msgStyle[importResult.error ? "error" : "success"].bg,
-          border: `1px solid ${msgStyle[importResult.error ? "error" : "success"].border}`,
-          color: msgStyle[importResult.error ? "error" : "success"].color,
+          backgroundColor: msgStyle[importResult.error || importResult.aucune_ligne_importee ? "error" : "success"].bg,
+          border: `1px solid ${msgStyle[importResult.error || importResult.aucune_ligne_importee ? "error" : "success"].border}`,
+          color: msgStyle[importResult.error || importResult.aucune_ligne_importee ? "error" : "success"].color,
         }}>
           <button onClick={() => setImportResult(null)} aria-label="Fermer" style={{ position: "absolute", top: 6, right: 8, border: "none", background: "transparent", cursor: "pointer", color: "inherit", fontSize: 14 }}>×</button>
           {importResult.error ? importResult.error : (
             <>
+              {importResult.aucune_ligne_importee ? (
+                <div style={{ fontWeight: 600 }}>⚠ {importResult.avertissement || MSG_IMPORT_VIDE}</div>
+              ) : (
               <div style={{ fontWeight: 600 }}>
                 ✓ {importResult.ajoutes} étudiant{importResult.ajoutes !== 1 ? "s" : ""} ajouté{importResult.ajoutes !== 1 ? "s" : ""}
                 {importResult.comptes_crees > 0 && `, ${importResult.comptes_crees} compte${importResult.comptes_crees !== 1 ? "s" : ""} créé${importResult.comptes_crees !== 1 ? "s" : ""} pour des étudiants déjà en base`}
                 , {importResult.ignores} ignoré{importResult.ignores !== 1 ? "s" : ""} (compte déjà existant).
               </div>
+              )}
               {importResult.emails_envoyes > 0 && (
                 <div style={{ marginTop: 4, fontSize: 12 }}>
                   ✉ {importResult.emails_envoyes} email{importResult.emails_envoyes !== 1 ? "s" : ""} d'identifiants envoyé{importResult.emails_envoyes !== 1 ? "s" : ""}.
@@ -263,39 +220,8 @@ export default function PageGestionEtudiants() {
           </div>
 
           <div>
-            <label style={LABEL}>ID inscription (Konosys)</label>
-            <input style={INPUT} placeholder="ex: 90001" {...field("id_inscr")} />
-          </div>
-
-          <div>
-            <label style={LABEL}>
-              Filière / Session Programme
-              {filieres.length > 0 && (
-                <span style={{ fontWeight: 400, color: "#94a3b8", marginLeft: 6 }}>({filieres.length} filières)</span>
-              )}
-            </label>
-            <select
-              style={{ ...INPUT, cursor: "pointer" }}
-              value={form.filiere_id}
-              onChange={e => setForm(prev => ({ ...prev, filiere_id: e.target.value }))}
-            >
-              <option value="">— Sélectionner une filière —</option>
-              {filieres.map(f => (
-                <option key={f.id} value={f.id}>
-                  {f.code} · {f.niveau}
-                </option>
-              ))}
-            </select>
-            {filieres.length === 0 && (
-              <div style={{ fontSize: 11, color: "#dc2626", marginTop: 4 }}>
-                ⚠ Impossible de charger les filières — vérifier que le backend est démarré
-              </div>
-            )}
-          </div>
-
-          <div>
-            <label style={LABEL}>Cursus</label>
-            <input style={INPUT} placeholder="ex: S3-BDM2G2" {...field("cursus")} />
+            <label style={LABEL}>Groupe</label>
+            <input style={INPUT} placeholder="ex: IMS2G1" {...field("groupe")} />
           </div>
 
           <div style={{ backgroundColor: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: 6, padding: "10px 14px" }}>
@@ -324,22 +250,6 @@ export default function PageGestionEtudiants() {
             color: msgStyle[msg.type]?.color,
           }}>
             {msg.text}
-            {msg.existant && (
-              <div style={{ marginTop: 8, display: "flex", gap: 8 }}>
-                <button
-                  onClick={() => handleForceUpdate(msg.existant)}
-                  style={{ padding: "5px 12px", borderRadius: 6, fontSize: 12, fontWeight: 600, cursor: "pointer", backgroundColor: "#d97706", color: "#fff", border: "none" }}
-                >
-                  Mettre à jour quand même
-                </button>
-                <button
-                  onClick={() => setMsg(null)}
-                  style={{ padding: "5px 12px", borderRadius: 6, fontSize: 12, cursor: "pointer", backgroundColor: "transparent", color: "#64748b", border: "1px solid #e2e8f0" }}
-                >
-                  Annuler
-                </button>
-              </div>
-            )}
           </div>
         )}
       </div>

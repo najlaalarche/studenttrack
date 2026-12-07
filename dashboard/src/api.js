@@ -59,11 +59,6 @@ export const importEtudiantsCsv = (file) => {
   return apiFetch(`${BASE}/api/etudiants/import-csv`, { method: "POST", body }).then(r => r.json());
 };
 
-export const importProfesseursCsv = (file) => {
-  const body = new FormData();
-  body.append("file", file);
-  return apiFetch(`${BASE}/api/professeurs/import-csv`, { method: "POST", body }).then(r => r.json());
-};
 
 const _post = (url, body) =>
   apiFetch(`${BASE}${url}`, {
@@ -79,12 +74,44 @@ export const authCheckEmail    = (email) => _post("/api/auth/check-email", { ema
 const _login = (url, body) => _post(url, body).then(res => { if (res?.success) setToken(res.token); return res; });
 
 export const authLogin         = (email, password) => _login("/api/auth/login", { email, password });
-export const authAdminLogin    = (password) => _login("/api/auth/admin-login", { password });
+export const authAdminLogin    = (email, password) => _login("/api/auth/admin-login", { email, password });
+
+// Comptes administrateurs : [{ id, email, created_at, last_login, en_attente }]
+export const getAdmins          = () => _get("/api/admins");
+export const ajouterAdmin       = (email) => _post("/api/admins", { email });
+export const renvoyerLienAdmin  = (id) => _post(`/api/admins/${id}/renvoyer-lien`, {});
 export const authForgotPassword = (email) => _post("/api/auth/forgot-password", { email });
 export const authResetPassword  = (token, new_password) => _post("/api/auth/reset-password", { token, new_password });
 // Changement du mot de passe temporaire : renvoie un nouveau token sans restriction
 export const authChangePassword = (current_password, new_password) =>
   _login("/api/auth/change-password", { current_password, new_password });
 
-export const authProfesseurLogin = (email, password) =>
-  _login("/api/auth/professeur-login", { email, password });
+export const authChefLogin = (email, password) =>
+  _login("/api/auth/chef-login", { email, password });
+
+// Portail chef de filière : { chef, annees[], seuil_convocation, etudiants[] } (sa filière uniquement)
+export const getChefEtudiants  = () => _get("/api/chef/etudiants");
+export const convoquerEtudiant = (id) => _post(`/api/chef/etudiants/${id}/convoquer`, {});
+
+// Administration des chefs de filière : { filieres[], chefs[] }
+// Rejette avec le message du serveur (ou le code HTTP) : une ancienne API sans ces routes renvoie
+// une page 404 HTML, que r.json() ne sait pas lire.
+const _getStrict = (path) => apiFetch(`${BASE}${path}`).then(async r => {
+  const data = await r.json().catch(() => null);
+  if (!r.ok || data === null) {
+    throw new Error(data?.error || data?.erreur || (r.status === 404
+      ? "Route introuvable (HTTP 404) — redémarrez l'API"
+      : `Erreur serveur (HTTP ${r.status})`));
+  }
+  return data;
+});
+export const getChefsFiliere      = () => _getStrict("/api/chefs-filiere");
+export const getFilieresChefs     = () => _getStrict("/api/chefs-filiere/filieres");  // ["CTM", "IMS", …]
+export const ajouterChefFiliere   = (nom, prenom, filiere) => _post("/api/chefs-filiere", { nom, prenom, filiere });
+export const renvoyerLienChef     = (id) => _post(`/api/chefs-filiere/${id}/renvoyer-lien`, {});
+export const modifierChefFiliere  = (id, filiere) =>
+  apiFetch(`${BASE}/api/chefs-filiere/${id}`, {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ filiere }),
+  }).then(r => r.json());
+export const supprimerChefFiliere = (id) =>
+  apiFetch(`${BASE}/api/chefs-filiere/${id}`, { method: "DELETE" }).then(r => r.json());

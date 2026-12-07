@@ -9,7 +9,8 @@ import PageDetailEtudiant from "./PageDetailEtudiant.jsx";
 import PageImportation from "./PageImportation.jsx";
 import PageImportPlanning from "./PageImportPlanning.jsx";
 import PageGestionEtudiants from "./PageGestionEtudiants.jsx";
-import PageGestionProfesseurs from "./PageGestionProfesseurs.jsx";
+import PageGestionChefs from "./PageGestionChefs.jsx";
+import PageGestionAdmins from "./PageGestionAdmins.jsx";
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell,
   PieChart, Pie, Legend, LineChart, Line,
@@ -409,7 +410,8 @@ export default function DashboardAdmin({ onLogout, initialPage = "overview", onP
         {page === "importation"       && !selected && <PageImportation />}
         {page === "import-planning"   && !selected && <PageImportPlanning />}
         {page === "gestion-etudiants"    && !selected && <PageGestionEtudiants />}
-        {page === "gestion-professeurs"  && !selected && <PageGestionProfesseurs />}
+        {page === "gestion-chefs"        && !selected && <PageGestionChefs />}
+        {page === "gestion-admins"       && !selected && <PageGestionAdmins />}
         {page === "sync"                 && !selected && <PageSync />}
         {selected && <PageDetailEtudiant id_etudiant={selected} onBack={() => { setSelected(null); setPage("etudiants"); }} />}
       </main>

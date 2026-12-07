@@ -80,7 +80,10 @@ def _update_alerte_flags(conn: sqlite3.Connection, alerte_id: int, type_email: s
 
 # ── Envoi Brevo ───────────────────────────────────────────────────────────────
 
-def send_email(to_email: str, subject: str, body_html: str) -> bool:
+def send_email(to_email: str, subject: str, body_html: str,
+               sender_name: str | None = None, reply_to: str | None = None) -> bool:
+    """sender_name : nom affiché (l'adresse reste EMAIL_SENDER, vérifiée chez Brevo) ;
+    reply_to : adresse à laquelle répondre (ex. le chef de filière)."""
     import requests
 
     if not BREVO_API_KEY:
@@ -88,11 +91,13 @@ def send_email(to_email: str, subject: str, body_html: str) -> bool:
         return False
 
     payload = {
-        "sender": {"name": EMAIL_SENDER_NAME, "email": EMAIL_SENDER},
+        "sender": {"name": sender_name or EMAIL_SENDER_NAME, "email": EMAIL_SENDER},
         "to": [{"email": to_email}],
         "subject": subject,
         "htmlContent": body_html,
     }
+    if reply_to:
+        payload["replyTo"] = {"email": reply_to}
     try:
         r = requests.post(
             "https://api.brevo.com/v3/smtp/email",
@@ -130,6 +135,118 @@ def _html_exclusion(nom: str, prenom: str, module: str, taux_total: float) -> st
         f"<p>Conformément au règlement, vous ne pouvez pas passer l'examen de ce module.</p>"
         f'<br><p style="color:#64748b">Service de la Scolarité — ESITH Casablanca — StudentTrack</p>'
     )
+
+
+# ── Convocation par le chef de filière ───────────────────────────────────────
+
+CLAUDE_MODEL_CONVOCATION = "claude-opus-5-5"
+
+_SYSTEME_CONVOCATION = (
+    "Tu rédiges, au nom d'un chef de filière de l'ESITH Casablanca (École Supérieure des Industries "
+    "du Textile et de l'Habillement), une convocation officielle adressée à un étudiant dont le taux "
+    "d'absence est élevé. Français, registre académique formel, vouvoiement. La lettre : rappelle la "
+    "filière et le taux d'absence exact fourni, souligne que l'assiduité conditionne l'accès aux "
+    "examens (exclusion à partir de 50 % d'absence dans un module), convoque formellement l'étudiant "
+    "à un entretien avec le chef de filière et lui demande de prendre contact rapidement pour fixer "
+    "un rendez-vous, en se munissant d'éventuels justificatifs. 120 à 200 mots."
+)
+_CONSIGNES_CONVOCATION = (
+    "Écris uniquement le corps de la lettre, de la formule d'appel (« Madame, Monsieur [Nom], ») à la "
+    "formule de politesse incluse, en texte brut : paragraphes séparés par une ligne vide, sans objet, "
+    "sans signature, sans Markdown ni HTML. N'invente aucune date, heure, salle ni chiffre absent des "
+    "données."
+)
+
+
+def _convocation_claude(donnees: str) -> str | None:
+    api_key = os.environ.get("ANTHROPIC_API_KEY", "")
+    if not api_key:
+        return None
+    try:
+        import anthropic
+        client = anthropic.Anthropic(api_key=api_key)
+        response = client.messages.create(
+            model=CLAUDE_MODEL_CONVOCATION,
+            max_tokens=16000,
+            system=_SYSTEME_CONVOCATION,
+            messages=[{"role": "user", "content": f"{donnees}\n\n{_CONSIGNES_CONVOCATION}"}],
+            # SDK 0.49 : paramètres récents passés tels quels — effort bas pour une lettre courte ;
+            # en cas de refus, l'API rejoue la requête sur un modèle de repli
+            extra_body={"output_config": {"effort": "low"}, "fallbacks": "default"},
+            extra_headers={"anthropic-beta": "server-side-fallback-2026-07-01"},
+        )
+        if response.stop_reason == "refusal":
+            print("[ia_agent] Convocation : refus du modèle — rédaction de secours")
+            return None
+        texte = "\n".join(b.text for b in response.content if getattr(b, "type", "") == "text").strip()
+        return texte or None
+    except Exception as e:
+        print(f"[ia_agent] Convocation via Claude impossible : {e}")
+        return None
+
+
+def _convocation_groq(donnees: str) -> str | None:
+    from backend.agent.groq_agent import IAIndisponible, rediger
+    try:
+        return rediger(_SYSTEME_CONVOCATION, f"{donnees}\n\n{_CONSIGNES_CONVOCATION}", max_tokens=1500)
+    except IAIndisponible:
+        return None
+
+
+def _convocation_modele(prenom: str, nom: str, filiere: str, taux: float, chef: str) -> str:
+    return (
+        f"Madame, Monsieur {prenom} {nom},\n\n"
+        f"Après examen de votre dossier d'assiduité, il apparaît que votre taux d'absence atteint "
+        f"{taux:.1f} % dans au moins un module de la filière {filiere}. Ce niveau d'absence compromet "
+        f"le bon déroulement de votre formation ; conformément au règlement des études, un taux "
+        f"d'absence de 50 % dans un module entraîne l'exclusion de l'examen correspondant.\n\n"
+        f"En conséquence, vous êtes convoqué(e) à un entretien avec {chef}, chef de la filière "
+        f"{filiere}. Nous vous prions de prendre contact dans les meilleurs délais afin de fixer "
+        f"la date de ce rendez-vous, en vous munissant de tout justificatif utile.\n\n"
+        f"Nous vous prions d'agréer, Madame, Monsieur, l'expression de nos salutations distinguées."
+    )
+
+
+def rediger_convocation(etudiant: dict, chef: dict, filiere: str, taux: float,
+                        module: str | None = None) -> tuple[str, str, str]:
+    """(sujet, html, source) — source : "claude" | "groq" | "modele" (texte fixe de secours).
+    etudiant : {prenom, nom} ; chef : {prenom, nom, email}."""
+    from html import escape
+
+    nom_etudiant = f"{etudiant['prenom']} {etudiant['nom']}"
+    nom_chef     = f"{chef['prenom']} {chef['nom']}"
+    donnees = (
+        f"Étudiant : {nom_etudiant}\n"
+        f"Filière : {filiere}\n"
+        f"Taux d'absence actuel : {taux:.1f} %"
+        + (f" (module le plus concerné : {module})" if module else "") + "\n"
+        f"Chef de filière (expéditeur) : {nom_chef}, chef de la filière {filiere}"
+    )
+    texte, source = _convocation_claude(donnees), "claude"
+    if not texte:
+        texte, source = _convocation_groq(donnees), "groq"
+    if not texte:
+        texte = _convocation_modele(etudiant["prenom"], etudiant["nom"], filiere, taux, nom_chef)
+        source = "modele"
+
+    # Texte brut -> paragraphes HTML échappés : aucun HTML généré par le modèle n'est injecté tel quel
+    paragraphes = "".join(
+        "<p>" + escape(p.strip()).replace("\n", "<br>") + "</p>"
+        for p in texte.replace("\r\n", "\n").split("\n\n") if p.strip()
+    )
+    sujet = f"Convocation — Taux d'absence élevé — {nom_etudiant}"
+    html = (
+        '<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;color:#1e293b">'
+        '<h2 style="color:#1a3a6b;margin-bottom:4px">Convocation</h2>'
+        f'<p style="color:#64748b;margin-top:0">Filière {escape(filiere)} — ESITH Casablanca</p>'
+        f'{paragraphes}'
+        f'<p style="margin-top:24px"><strong>{escape(nom_chef)}</strong><br>'
+        f'Chef de la filière {escape(filiere)}<br>'
+        f'<a href="mailto:{escape(chef["email"])}">{escape(chef["email"])}</a></p>'
+        '<hr style="border:none;border-top:1px solid #E2E8F0;margin:24px 0">'
+        '<p style="color:#94a3b8;font-size:11px">ESITH Casablanca — StudentTrack</p></div>'
+    )
+    return sujet, html, source
 
 
 # ── Décision IA ───────────────────────────────────────────────────────────────

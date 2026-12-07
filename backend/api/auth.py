@@ -19,7 +19,7 @@ from flask import g, jsonify, request
 
 ALGO           = "HS256"
 DUREE_VALIDITE = timedelta(hours=8)
-ROLES          = {"etudiant", "professeur", "admin"}
+ROLES          = {"etudiant", "chef_filiere", "admin"}
 
 _SECRET = os.environ.get("JWT_SECRET_KEY", "")
 if not _SECRET:
@@ -33,15 +33,15 @@ ENDPOINTS_MDP_TEMPORAIRE = {"auth_change_password"}
 
 
 def create_token(role: str, email: str = "", id_etudiant: int | None = None,
-                 id_professeur: int | None = None, must_change_password: bool = False) -> str:
+                 id_user: int | None = None, must_change_password: bool = False) -> str:
     if role not in ROLES:
         raise ValueError(f"rôle inconnu : {role}")
     now = datetime.now(timezone.utc)
     payload = {"role": role, "email": email, "iat": now, "exp": now + DUREE_VALIDITE}
     if id_etudiant is not None:
         payload["id_etudiant"] = int(id_etudiant)
-    if id_professeur is not None:
-        payload["id_professeur"] = int(id_professeur)
+    if id_user is not None:  # compte de la table users (chef de filière)
+        payload["id_user"] = int(id_user)
     if must_change_password:
         payload["mcp"] = True
     return jwt.encode(payload, _SECRET, algorithm=ALGO)
@@ -95,7 +95,7 @@ def public(f):
 
 
 def acces_etudiant_refuse(id_etudiant) -> bool:
-    """Un étudiant ne peut consulter que ses propres données ; professeur et admin : tout."""
+    """Un étudiant ne peut consulter que ses propres données ; admin : tout (le chef de filière passe par /api/chef/, filtré par filière)."""
     user = getattr(g, "user", {})
     return user.get("role") == "etudiant" and str(user.get("id_etudiant")) != str(id_etudiant)
 

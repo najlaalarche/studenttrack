@@ -43,19 +43,24 @@ class IAIndisponible(Exception):
 def analyser(role: str, donnees: dict) -> str:
     if role not in PROMPTS_SYSTEME:
         raise ValueError(f"rôle inconnu : {role}")
+    contenu = json.dumps(donnees, ensure_ascii=False, indent=2)[:MAX_DONNEES]
+    return rediger(PROMPTS_SYSTEME[role], f"Données (JSON) :\n{contenu}\n\n{CONSIGNES}")
+
+
+def rediger(systeme: str, message: str, max_tokens: int = 800) -> str:
+    """Un appel Groq (prompt système + message) -> texte. IAIndisponible si impossible."""
     if not GROQ_API_KEY:
-        print("[groq] GROQ_API_KEY manquant dans .env — analyse IA désactivée")
+        print("[groq] GROQ_API_KEY manquant dans .env — IA désactivée")
         raise IAIndisponible(MSG_INDISPONIBLE)
 
-    contenu = json.dumps(donnees, ensure_ascii=False, indent=2)[:MAX_DONNEES]
     corps = {
         "model": GROQ_MODEL,
         "messages": [
-            {"role": "system", "content": PROMPTS_SYSTEME[role]},
-            {"role": "user",   "content": f"Données (JSON) :\n{contenu}\n\n{CONSIGNES}"},
+            {"role": "system", "content": systeme},
+            {"role": "user",   "content": message},
         ],
         "temperature": 0.3,
-        "max_tokens":  800,
+        "max_tokens":  max_tokens,
     }
     if "gpt-oss" in GROQ_MODEL:
         # modèle à raisonnement : limite la réflexion interne pour garder des tokens pour la réponse

@@ -22,7 +22,7 @@ from flask import jsonify, request
 from backend.agent.ia_agent import send_email
 from backend.api.auth import require_auth, require_role
 from backend.api.imports.common import (
-    CACHE, cle_colonne, db, gen_email, gen_mot_de_passe, hash_password, html_credentials,
+    CACHE, cle_colonne, db, gen_email, gen_mot_de_passe, hash_password, html_credentials, signaler_import_vide,
 )
 from backend.database.groupe import ensure_groupe_column, filiere_depuis_groupe, normaliser_groupe
 from backend.database.import_notes import cle_nom, id_inscription_provisoire
@@ -70,7 +70,7 @@ def import_etudiants_csv():
         if r["email"]:
             par_email[r["email"]] = r
         par_nom[cle_nom(r["nom"], r["prenom"])].append(r)
-    emails_users = {r[0].lower() for r in conn.execute("SELECT email FROM users")}
+    emails_users = {r[0].lower() for r in conn.execute("SELECT email FROM users WHERE role='etudiant'")}
 
     annee_sco = annee_scolaire_courante()
     now       = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -158,7 +158,7 @@ def import_etudiants_csv():
             envoye = False
         if not envoye:
             emails_echoues.append(email)
-    return jsonify({
+    return jsonify(signaler_import_vide({
         "success":         True,
         "ajoutes":         len(ajoutes),
         "comptes_crees":   len(comptes_crees),
@@ -167,4 +167,4 @@ def import_etudiants_csv():
         "avertissements":  avertissements,
         "emails_envoyes":  len(a_notifier) - len(emails_echoues),
         "emails_echoues":  emails_echoues,
-    })
+    }, len(ajoutes) + len(comptes_crees)))

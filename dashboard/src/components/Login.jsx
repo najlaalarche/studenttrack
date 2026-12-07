@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { authProfesseurLogin, authCheckEmail, authLogin, authAdminLogin, authForgotPassword } from "../api";
+import { authChefLogin, authCheckEmail, authLogin, authAdminLogin, authForgotPassword } from "../api";
 
 const GREEN = "#8DC63F";
 const GREEN_DARK = "#6fa52e";
@@ -52,6 +52,7 @@ export default function Login({ onLogin }) {
   const [loading, setLoading] = useState(false);
 
   // Administration state
+  const [adminEmail, setAdminEmail]       = useState("");
   const [adminPassword, setAdminPassword] = useState("");
   const [showAdminPassword, setShowAdminPassword] = useState(false);
 
@@ -61,10 +62,10 @@ export default function Login({ onLogin }) {
   const [forgotSent, setForgotSent]           = useState(false);
   const [forgotLoading, setForgotLoading]     = useState(false);
 
-  // Professeur state
-  const [profEmail, setProfEmail]           = useState("");
-  const [profPassword, setProfPassword]     = useState("");
-  const [showProfPassword, setShowProfPassword] = useState(false);
+  // Chef de filière state
+  const [chefEmail, setChefEmail]           = useState("");
+  const [chefPassword, setChefPassword]     = useState("");
+  const [showChefPassword, setShowChefPassword] = useState(false);
 
   const [error, setError] = useState("");
 
@@ -75,14 +76,13 @@ export default function Login({ onLogin }) {
     setEmail("");
     setPassword("");
     setPrenom("");
-    setFiliere("");
-    setSemestre("Tous");
-    if (selectedRole === "professeur") {
-      setProfEmail("");
-      setProfPassword("");
-      setShowProfPassword(false);
+    if (selectedRole === "chef_filiere") {
+      setChefEmail("");
+      setChefPassword("");
+      setShowChefPassword(false);
     }
     if (selectedRole === "administration") {
+      setAdminEmail("");
       setAdminPassword("");
       setShowAdminPassword(false);
     }
@@ -127,7 +127,7 @@ const handleAdminLogin = async () => {
     setError("");
     setLoading(true);
     try {
-      const res = await authAdminLogin(adminPassword);
+      const res = await authAdminLogin(adminEmail.trim().toLowerCase(), adminPassword);
       if (res.success) {
         onLogin("administration", {});
       } else {
@@ -139,15 +139,15 @@ const handleAdminLogin = async () => {
     setLoading(false);
   };
 
-  const handleProfesseur = async () => {
-    if (!profEmail.includes("@")) { setError("Veuillez entrer un email valide"); return; }
-    if (!profPassword) { setError("Veuillez saisir votre mot de passe"); return; }
+  const handleChef = async () => {
+    if (!chefEmail.includes("@")) { setError("Veuillez entrer un email valide"); return; }
+    if (!chefPassword) { setError("Veuillez saisir votre mot de passe"); return; }
     setError("");
     setLoading(true);
     try {
-      const res = await authProfesseurLogin(profEmail.trim().toLowerCase(), profPassword);
+      const res = await authChefLogin(chefEmail.trim().toLowerCase(), chefPassword);
       if (res.success) {
-        onLogin("professeur", res.professeur);
+        onLogin("chef_filiere", res.chef);
       } else {
         setError(res.error || "Email ou mot de passe incorrect");
       }
@@ -182,7 +182,7 @@ const handleAdminLogin = async () => {
 
   const roles = [
     { id: "etudiant", icon: "🎓", label: "Étudiant", desc: "Consulter mon profil d'absences" },
-    { id: "professeur", icon: "👨‍🏫", label: "Professeur", desc: "Absences de mes modules" },
+    { id: "chef_filiere", icon: "🧭", label: "Chef de filière", desc: "Suivi des étudiants de ma filière" },
     { id: "administration", icon: "🏫", label: "Administration", desc: "Tableau de bord complet" },
   ];
 
@@ -389,9 +389,17 @@ const handleAdminLogin = async () => {
               Accès Administration
             </div>
             <InputField
+              label="Email"
+              type="email"
+              placeholder="prenom.nom@esith.net"
+              value={adminEmail}
+              onChange={(e) => setAdminEmail(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && handleAdminLogin()}
+            />
+            <InputField
               label="Mot de passe"
               type={showAdminPassword ? "text" : "password"}
-              placeholder="Mot de passe administration"
+              placeholder="Votre mot de passe"
               value={adminPassword}
               onChange={(e) => setAdminPassword(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && handleAdminLogin()}
@@ -411,30 +419,30 @@ const handleAdminLogin = async () => {
           </div>
         )}
 
-        {/* ---- PROFESSEUR ---- */}
-        {role === "professeur" && (
+        {/* ---- CHEF DE FILIÈRE ---- */}
+        {role === "chef_filiere" && (
           <div style={{ marginBottom: 16 }}>
             <InputField
               label="Email"
               type="email"
               placeholder="prenom.nom@esith.net"
-              value={profEmail}
-              onChange={(e) => setProfEmail(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && handleProfesseur()}
+              value={chefEmail}
+              onChange={(e) => setChefEmail(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && handleChef()}
             />
             <InputField
               label="Mot de passe"
-              type={showProfPassword ? "text" : "password"}
+              type={showChefPassword ? "text" : "password"}
               placeholder="Votre mot de passe"
-              value={profPassword}
-              onChange={(e) => setProfPassword(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && handleProfesseur()}
+              value={chefPassword}
+              onChange={(e) => setChefPassword(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && handleChef()}
               rightEl={
                 <span
-                  onClick={() => setShowProfPassword((v) => !v)}
+                  onClick={() => setShowChefPassword((v) => !v)}
                   style={{ fontSize: 16, cursor: "pointer", color: "#94a3b8" }}
                 >
-                  {showProfPassword ? "👁" : "🙈"}
+                  {showChefPassword ? "👁" : "🙈"}
                 </span>
               }
             />
@@ -444,7 +452,7 @@ const handleAdminLogin = async () => {
               </span>
             </div>
             {error && <ErrorBox msg={error} />}
-            <button onClick={handleProfesseur} disabled={loading} style={btnStyle(loading)}>
+            <button onClick={handleChef} disabled={loading} style={btnStyle(loading)}>
               {loading ? "Connexion…" : "Se connecter →"}
             </button>
           </div>

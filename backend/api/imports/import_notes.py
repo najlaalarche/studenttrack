@@ -3,7 +3,7 @@ La logique de lecture/insertion reste dans backend/database/import_notes.py (aus
 from flask import jsonify
 
 from backend.api.auth import require_auth, require_role
-from backend.api.imports.common import CACHE, traiter_fichier_excel
+from backend.api.imports.common import CACHE, signaler_import_vide, traiter_fichier_excel
 from backend.database.import_notes import import_notes, preview_notes
 
 
@@ -21,4 +21,4 @@ def import_notes_route():
     if err:
         return err
     CACHE["data"] = None  # la moyenne affichée dans les profils vient des notes
-    return jsonify(stats)
+    return jsonify(signaler_import_vide(stats, stats["notes_ajoutees"] + stats["notes_mises_a_jour"]))

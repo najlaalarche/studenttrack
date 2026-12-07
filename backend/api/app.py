@@ -33,11 +33,13 @@ from backend.agent.ia_agent import (
 )
 from backend.agent.email_agent import init_alerts_db, process_student_alerts, get_alert_history
 from backend.agent.groq_agent import analyser as analyser_ia, IAIndisponible
-from backend.database.import_notes import ensure_notes_schema
+from backend.database.import_notes import ensure_notes_schema, id_inscription_provisoire
 from backend.database.import_planning import (
     resume_planning, ensure_planning_schema, get_date_debut, numero_semaine,
 )
-from backend.database.groupe import ensure_groupe_column, groupe_depuis_cursus, normaliser_groupe
+from backend.database.groupe import (
+    ensure_groupe_column, filiere_depuis_groupe, groupe_depuis_cursus, normaliser_groupe,
+)
 from backend.database.import_performance import (
     import_performance, performance_etudiant, ensure_performance_schema, annee_scolaire_courante,
     moyennes_par_etudiant,
@@ -50,13 +52,15 @@ from backend.api.imports.common import (
     CACHE as _cache,
     hash_password as _hash_password, gen_email as _gen_email, gen_mot_de_passe as _gen_mot_de_passe,
     html_credentials as _html_credentials, cle_colonne as _cle_colonne,
-    traiter_fichier_xlsx as _traiter_fichier_xlsx,
+    traiter_fichier_xlsx as _traiter_fichier_xlsx, signaler_import_vide as _signaler_import_vide,
 )
 from backend.api.imports.import_etudiants import import_etudiants_csv, _gen_mot_de_passe_temporaire
 from backend.api.imports.import_absences import import_absences_csv
 from backend.api.imports.import_planning import import_planning_route
 from backend.api.imports.import_notes import import_notes_route, import_notes_preview
 from backend.api.imports.import_modules import import_modules_route
+from backend.api import admins as _admins
+from backend.api import chefs as _chefs
 
 app = Flask(__name__)
 CORS(app)
@@ -82,42 +86,8 @@ def _init_password_resets():
 _init_password_resets()
 
 
-def _init_professeurs():
-    conn = sqlite3.connect(DB_PATH)
-    tables = {r[0] for r in conn.execute(
-        "SELECT name FROM sqlite_master WHERE type='table'"
-    ).fetchall()}
-    if "professeurs" in tables:
-        cols = {r[1] for r in conn.execute("PRAGMA table_info(professeurs)").fetchall()}
-        if "password_hash" not in cols:
-            # Old schema without auth — drop and recreate
-            conn.execute("DROP TABLE IF EXISTS professeur_modules")
-            conn.execute("DROP TABLE IF EXISTS professeurs")
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS professeurs (
-            id            INTEGER PRIMARY KEY AUTOINCREMENT,
-            nom           TEXT NOT NULL,
-            prenom        TEXT NOT NULL,
-            email         TEXT UNIQUE NOT NULL,
-            password_hash TEXT NOT NULL,
-            created_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
-            last_login    DATETIME
-        )
-    """)
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS professeur_modules (
-            id            INTEGER PRIMARY KEY AUTOINCREMENT,
-            id_professeur INTEGER NOT NULL,
-            id_module     INTEGER NOT NULL,
-            FOREIGN KEY (id_professeur) REFERENCES professeurs(id),
-            FOREIGN KEY (id_module)     REFERENCES modules(id),
-            UNIQUE(id_professeur, id_module)
-        )
-    """)
-    conn.commit()
-    conn.close()
-
-_init_professeurs()
+# Ancien portail professeur supprimé : les tables professeurs / professeur_modules restent
+# en base mais ne sont plus utilisées (remplacées par users role='chef_filiere').
 
 
 def _init_users_must_change_password():
@@ -146,6 +116,8 @@ def _init_password_version():
 _init_password_version()
 
 _conn = sqlite3.connect(DB_PATH)
+_admins.ensure_users_roles(_conn)  # users.role + id_etudiant nullable ; password_resets.id_user
+_chefs.ensure_chefs_schema(_conn)   # chefs_filiere + colonnes convocation de emails_log
 ensure_groupe_column(_conn)  # etudiants.groupe (ALTER TABLE) + remplissage depuis cursus
 ensure_notes_schema(_conn)
 ensure_planning_schema(_conn)
@@ -379,7 +351,7 @@ def stats_taux_absence():
 
 @app.route("/api/etudiants")
 @require_auth
-@require_role("professeur")
+@require_role("admin")
 def etudiants():
     df_abs, profils = _get_data()
     if not profils:
@@ -562,6 +534,7 @@ def alertes():
 
         result.append({
             "id_alerte":   id_alerte,
+            "type":        "exclusion" if statut == "EXCLU" else "alerte",
             "statut":      statut,
             "taux_nj":     taux_nj,
             "taux_total":  taux_total,
@@ -578,6 +551,37 @@ def alertes():
             "envoye_le":   envoye_le,
             "updated_at":  r[6],
         })
+
+    # Convocations envoyées (ou tentées) par les chefs de filière
+    for c in conn.execute("""
+        SELECT l.id, l.destinataire, l.sujet, l.envoye, l.envoye_le, l.corps, l.expediteur, l.taux,
+               e.id AS id_etudiant, e.nom, e.prenom, e.cursus, COALESCE(f.code,'') AS filiere
+        FROM emails_log l
+        LEFT JOIN etudiants e ON e.id = l.id_etudiant
+        LEFT JOIN filieres  f ON f.id = e.id_filiere
+        WHERE l.type_email = 'convocation'
+    """).fetchall():
+        result.append({
+            "id_alerte":   f"convocation-{c['id']}",
+            "type":        "convocation",
+            "statut":      "CONVOQUE",
+            "taux_nj":     None,
+            "taux_total":  float(c["taux"] or 0),
+            "id_etudiant": str(c["id_etudiant"] or ""),
+            "nom":         c["nom"] or "",
+            "prenom":      c["prenom"] or "",
+            "email":       c["destinataire"],
+            "cursus":      c["cursus"] or "",
+            "filiere":     c["filiere"],
+            "module_nom":  None,
+            "email_sujet": c["sujet"],
+            "email_corps": c["corps"] or "",
+            "envoye_auto": bool(c["envoye"]),
+            "envoye_le":   c["envoye_le"] if c["envoye"] else None,
+            "expediteur":  c["expediteur"],
+            "updated_at":  c["envoye_le"],
+        })
+    result.sort(key=lambda a: a.get("updated_at") or "", reverse=True)
 
     conn.close()
     return jsonify(result)
@@ -666,48 +670,35 @@ def etudiants_paginated():
 @require_auth
 @require_role("admin")
 def etudiants_ajouter():
-    p            = request.get_json(silent=True) or {}
-    nom          = (p.get("nom")   or "").strip()
-    prenom       = (p.get("prenom") or "").strip()
-    id_inscr     = (p.get("id_inscriptionsessionprogramme") or "").strip()
-    session_prog = (p.get("session_programme") or "").strip()
-    cursus       = (p.get("cursus") or "").strip()
+    """Ajout manuel : nom, prénom, groupe. Filière + niveau déduits du groupe (comme l'import CSV)."""
+    p      = request.get_json(silent=True) or {}
+    nom    = (p.get("nom")   or "").strip()
+    prenom = (p.get("prenom") or "").strip()
+    groupe = normaliser_groupe(p.get("groupe"))
 
-    if not nom or not prenom:
-        return jsonify({"success": False, "error": "Nom et prénom requis"}), 400
+    if not nom or not prenom or not groupe:
+        return jsonify({"success": False, "error": "Nom, prénom et groupe requis"}), 400
 
     email = _gen_email(prenom, nom)
     conn  = _db()
+    ensure_groupe_column(conn)
 
-    # id_filiere : priorité au paramètre direct, sinon dérivé du session_programme
-    id_filiere = p.get("id_filiere") or None
-    if id_filiere:
-        id_filiere = int(id_filiere)
-    elif session_prog:
-        row = conn.execute(
-            "SELECT id_filiere FROM etudiants WHERE session_programme=? AND id_filiere IS NOT NULL LIMIT 1",
-            (session_prog,),
-        ).fetchone()
-        if row:
-            id_filiere = row[0]
+    if conn.execute("SELECT 1 FROM etudiants WHERE LOWER(email)=?", (email.lower(),)).fetchone() \
+            or conn.execute("SELECT 1 FROM users WHERE LOWER(email)=? AND role='etudiant'",
+                            (email.lower(),)).fetchone():
+        conn.close()
+        return jsonify({"success": False, "error": f"{email} est déjà utilisé"}), 409
 
-    if id_inscr:
-        exist = conn.execute(
-            "SELECT id, nom, prenom FROM etudiants WHERE id_inscriptionsessionprogramme=?",
-            (id_inscr,),
-        ).fetchone()
-        if exist:
-            conn.close()
-            return jsonify({
-                "success": False, "exists": True,
-                "etudiant_existant": {"id": exist[0], "nom": exist[1], "prenom": exist[2]},
-            })
+    filieres = [dict(r) for r in conn.execute("SELECT id, code, niveau FROM filieres")]
+    fil = filiere_depuis_groupe(filieres, groupe)
+    annee_sco = annee_scolaire_courante()
+    session_prog = f"{groupe} {fil['niveau']} {annee_sco}" if fil else f"{groupe} {annee_sco}"
 
-    groupe = normaliser_groupe(p.get("groupe")) or groupe_depuis_cursus(cursus, session_prog)
     cur = conn.execute(
-        "INSERT INTO etudiants (id_inscriptionsessionprogramme, nom, prenom, email, id_filiere, cursus,"
-        " session_programme, groupe) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        (id_inscr or None, nom, prenom, email, id_filiere, cursus or None, session_prog or None, groupe),
+        "INSERT INTO etudiants (id_inscriptionsessionprogramme, nom, prenom, email, id_filiere,"
+        " session_programme, groupe) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (id_inscription_provisoire(conn), nom, prenom, email,
+         fil["id"] if fil else None, session_prog, groupe),
     )
     new_id = cur.lastrowid
 
@@ -728,7 +719,10 @@ def etudiants_ajouter():
     except Exception:
         email_envoye = False
     return jsonify({"success": True, "email_envoye": email_envoye,
-                    "etudiant": {"id": new_id, "nom": nom, "prenom": prenom, "email": email}})
+                    "avertissement": None if fil else f"Filière introuvable pour le groupe « {groupe} »"
+                                                      " — étudiant ajouté sans filière",
+                    "etudiant": {"id": new_id, "nom": nom, "prenom": prenom, "email": email,
+                                 "groupe": groupe}})
 
 
 @app.route("/api/etudiants/<int:et_id>", methods=["PUT"])
@@ -807,7 +801,7 @@ def etudiants_delete(et_id: int):
 
 @app.route("/api/modules")
 @require_auth
-@require_role("professeur")
+@require_role("admin")
 def modules():
     if not DB_PATH.exists():
         return jsonify({"erreur": "Base SQLite introuvable"}), 404
@@ -830,7 +824,7 @@ def modules():
 
 @app.route("/api/filieres")
 @require_auth
-@require_role("professeur")
+@require_role("admin")
 def filieres():
     df_abs, profils = _get_data()
     if df_abs is None:
@@ -840,7 +834,7 @@ def filieres():
 
 @app.route("/api/filieres-par-module/<nom_module>")
 @require_auth
-@require_role("professeur")
+@require_role("admin")
 def filieres_par_module(nom_module: str):
     if not DB_PATH.exists():
         return jsonify([]), 404
@@ -879,7 +873,7 @@ def filieres_all():
 
 @app.route("/api/module-classes")
 @require_auth
-@require_role("professeur")
+@require_role("admin")
 def module_classes():
     module_name = request.args.get("module", "")
     if not DB_PATH.exists():
@@ -967,8 +961,33 @@ def auth_change_password():
 @app.route("/api/auth/admin-login", methods=["POST"])
 @public
 def auth_admin_login():
+    """Compte admin (email + mot de passe, table users role='admin').
+    Sans email : ancien mot de passe administration global (ADMIN_PASSWORD du .env)."""
     payload  = request.get_json(silent=True) or {}
+    email    = (payload.get("email") or "").strip().lower()
     password = payload.get("password", "")
+    if email:
+        conn = _db()
+        row = conn.execute(
+            "SELECT id, password_hash, password_version, must_change_password FROM users"
+            " WHERE LOWER(email)=? AND role='admin'", (email,),
+        ).fetchone()
+        if not row:
+            conn.close()
+            return jsonify({"success": False, "error": COMPTE_INTROUVABLE}), 401
+        if row["must_change_password"]:
+            conn.close()
+            return jsonify({"success": False, "error": "Compte non activé : utilisez le lien reçu par email"
+                                                       " pour choisir votre mot de passe."}), 401
+        if not _verify_password(password, row["password_hash"], row["password_version"]):
+            conn.close()
+            return jsonify({"success": False, "error": "Mot de passe incorrect"}), 401
+        conn.execute("UPDATE users SET last_login=? WHERE id=?",
+                     (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), row["id"]))
+        conn.commit()
+        conn.close()
+        return jsonify({"success": True, "token": create_token("admin", email=email)})
+
     admin_pw = os.environ.get("ADMIN_PASSWORD", "")
     if not admin_pw:
         return jsonify({"success": False, "error": "ADMIN_PASSWORD non configuré dans .env"}), 500
@@ -1007,7 +1026,7 @@ def _save_reset_token(id_etudiant: int, token: str, expires_at: str):
 def _get_valid_reset_token(token: str):
     conn = _db()
     row = conn.execute(
-        "SELECT id, id_etudiant FROM password_resets"
+        "SELECT id, id_etudiant, id_user FROM password_resets"
         " WHERE token=? AND used=0 AND expires_at > datetime('now')",
         (token,),
     ).fetchone()
@@ -1118,7 +1137,19 @@ def reset_password_route():
             "error": "Le mot de passe doit contenir au moins 8 caractères.",
         }), 400
 
-    if not _update_user_password(reset_entry["id_etudiant"], _hash_password(new_password)):
+    if reset_entry["id_user"] is not None:
+        # Lien de définition de mot de passe d'un compte administrateur
+        conn = _db()
+        maj = conn.execute(
+            "UPDATE users SET password_hash=?, password_version='bcrypt', must_change_password=0"
+            " WHERE id=?",
+            (_hash_password(new_password), reset_entry["id_user"]),
+        ).rowcount
+        conn.commit()
+        conn.close()
+        if not maj:
+            return jsonify({"success": False, "error": COMPTE_INTROUVABLE}), 400
+    elif not _update_user_password(reset_entry["id_etudiant"], _hash_password(new_password)):
         return jsonify({"success": False, "error": COMPTE_INTROUVABLE}), 400
     _mark_token_used(token)
     return jsonify({"success": True, "message": "Mot de passe réinitialisé avec succès."})
@@ -1139,7 +1170,7 @@ def planning_resume():
 def import_performance_route():
     annee = (request.form.get("annee_scolaire") or "").strip() or annee_scolaire_courante()
     stats, err = _traiter_fichier_xlsx(lambda path, _nom: import_performance(path, annee))
-    return err or jsonify(stats)
+    return err or jsonify(_signaler_import_vide(stats, stats.get("ajoutees", 0) + stats.get("mises_a_jour", 0)))
 
 
 # ── Routes — Sync ─────────────────────────────────────────────────────────────
@@ -1173,324 +1204,10 @@ def alerts_history():
     return jsonify({"alerts": get_alert_history(student_id)})
 
 
-# ── Routes — Gestion Professeurs ──────────────────────────────────────────────
-
-def _prof_modules(conn, prof_id: int) -> list:
-    return [dict(r) for r in conn.execute(
-        """SELECT m.id, m.nom, m.semestre, COALESCE(f.code,'') AS filiere
-           FROM professeur_modules pm
-           JOIN modules m ON pm.id_module = m.id
-           LEFT JOIN filieres f ON m.id_filiere = f.id
-           WHERE pm.id_professeur = ?
-           ORDER BY f.code, m.nom""",
-        (prof_id,),
-    ).fetchall()]
-
-
-@app.route("/api/professeurs")
-@require_auth
-@require_role("admin")
-def get_professeurs():
-    conn = _db()
-    profs = conn.execute(
-        "SELECT id, nom, prenom, email FROM professeurs ORDER BY nom, prenom"
-    ).fetchall()
-    result = [
-        {"id": p["id"], "nom": p["nom"], "prenom": p["prenom"],
-         "email": p["email"], "modules": _prof_modules(conn, p["id"])}
-        for p in profs
-    ]
-    conn.close()
-    return jsonify(result)
-
-
-@app.route("/api/professeurs/ajouter", methods=["POST"])
-@require_auth
-@require_role("admin")
-def professeurs_ajouter():
-    p          = request.get_json(silent=True) or {}
-    nom        = (p.get("nom")    or "").strip()
-    prenom     = (p.get("prenom") or "").strip()
-    module_ids = [int(x) for x in (p.get("module_ids") or [])
-                  if str(x).lstrip("-").isdigit()]
-
-    if not nom or not prenom:
-        return jsonify({"success": False, "error": "Nom et prénom requis"}), 400
-
-    email = _gen_email(prenom, nom)
-    conn  = _db()
-
-    if conn.execute("SELECT id FROM professeurs WHERE email=?", (email,)).fetchone():
-        conn.close()
-        return jsonify({"success": False,
-                        "error": f"Un professeur avec l'email {email} existe déjà"}), 400
-
-    mdp     = _gen_mot_de_passe()
-    pw_hash = _hash_password(mdp)
-    now     = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
-    try:
-        cur     = conn.execute(
-            "INSERT INTO professeurs (nom, prenom, email, password_hash, password_version, created_at)"
-            " VALUES (?, ?, ?, ?, 'bcrypt', ?)",
-            (nom, prenom, email, pw_hash, now),
-        )
-        prof_id = cur.lastrowid
-        for mid in module_ids:
-            conn.execute(
-                "INSERT OR IGNORE INTO professeur_modules (id_professeur, id_module) VALUES (?, ?)",
-                (prof_id, mid),
-            )
-        conn.commit()
-    except Exception as exc:
-        conn.close()
-        return jsonify({"success": False, "error": str(exc)}), 400
-
-    email_envoye = False
-    try:
-        _send_email(
-            email,
-            "Vos identifiants StudentTrack — ESITH Casablanca",
-            _html_credentials(prenom, nom, email, mdp),
-        )
-        email_envoye = True
-    except Exception:
-        pass
-
-    conn.close()
-    return jsonify({
-        "success":      True,
-        "professeur":   {"id": prof_id, "nom": nom, "prenom": prenom, "email": email},
-        "email_envoye": email_envoye,
-    })
-
-
-def _modules_pour(conn, module: str, filiere: str) -> list[int]:
-    """Ids des modules portant ce nom dans cette filière (toutes promotions).
-    La filière accepte le code exact ('GI-EO') ou son suffixe ('EO')."""
-    filiere = filiere.upper()
-    return [r[0] for r in conn.execute(
-        """SELECT m.id FROM modules m JOIN filieres f ON m.id_filiere = f.id
-           WHERE LOWER(TRIM(m.nom)) = LOWER(?) AND (UPPER(f.code) = ? OR UPPER(f.code) LIKE ?)""",
-        (module.strip(), filiere, f"%-{filiere}"),
-    ).fetchall()]
-
-
-@app.route("/api/professeurs/import-csv", methods=["POST"])
-@require_auth
-@require_role("admin")
-def professeurs_import_csv():
-    """CSV nom, prenom, email, module, filiere — une ligne par module enseigné.
-    Les emails déjà en base sont ignorés ; chaque nouveau professeur reçoit ses identifiants."""
-    uploaded = request.files.get("file")
-    if not uploaded or not uploaded.filename:
-        return jsonify({"success": False, "error": "Aucun fichier fourni"}), 400
-    try:
-        df = pd.read_csv(io.BytesIO(uploaded.read()), sep=None, engine="python",
-                         dtype=str, encoding="utf-8-sig").fillna("")
-    except Exception as exc:
-        return jsonify({"success": False, "error": f"CSV illisible : {exc}"}), 400
-
-    df.columns = [_cle_colonne(c) for c in df.columns]
-    manquantes = {"nom", "prenom", "email", "module", "filiere"} - set(df.columns)
-    if manquantes:
-        return jsonify({"success": False,
-                        "error": f"Colonnes manquantes : {', '.join(sorted(manquantes))}"}), 400
-
-    # Regroupe les lignes par email : un professeur peut enseigner plusieurs modules
-    profs: dict[str, dict] = {}
-    for _, row in df.iterrows():
-        email = row["email"].strip().lower()
-        if not email:
-            continue
-        p = profs.setdefault(email, {"nom": row["nom"].strip(), "prenom": row["prenom"].strip(), "modules": []})
-        if row["module"].strip():
-            p["modules"].append((row["module"].strip(), row["filiere"].strip()))
-
-    conn = _db()
-    existants = {r[0].lower() for r in conn.execute("SELECT email FROM professeurs").fetchall()}
-    ajoutes, ignores, erreurs, modules_introuvables, a_notifier = [], [], [], [], []
-    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
-    for email, p in profs.items():
-        if email in existants:
-            ignores.append(email)
-            continue
-        if not p["nom"] or not p["prenom"]:
-            erreurs.append(f"{email} : nom ou prénom manquant")
-            continue
-        mdp = _gen_mot_de_passe()
-        cur = conn.execute(
-            "INSERT INTO professeurs (nom, prenom, email, password_hash, password_version, created_at)"
-            " VALUES (?, ?, ?, ?, 'bcrypt', ?)",
-            (p["nom"], p["prenom"], email, _hash_password(mdp), now),
-        )
-        for module, filiere in p["modules"]:
-            ids = _modules_pour(conn, module, filiere)
-            if not ids:
-                modules_introuvables.append(f"{module} ({filiere or '—'}) — {email}")
-            for mid in ids:
-                conn.execute(
-                    "INSERT OR IGNORE INTO professeur_modules (id_professeur, id_module) VALUES (?, ?)",
-                    (cur.lastrowid, mid),
-                )
-        ajoutes.append(email)
-        a_notifier.append((p["prenom"], p["nom"], email, mdp))
-    conn.commit()
-    conn.close()
-
-    emails_echoues = []
-    for prenom, nom, email, mdp in a_notifier:
-        try:
-            envoye = _send_email(email, "Vos identifiants StudentTrack — ESITH Casablanca",
-                                 _html_credentials(prenom, nom, email, mdp))
-        except Exception:
-            envoye = False
-        if not envoye:
-            emails_echoues.append(email)
-
-    return jsonify({
-        "success":              True,
-        "ajoutes":              len(ajoutes),
-        "ignores":              len(ignores),
-        "erreurs":              erreurs,
-        "modules_introuvables": modules_introuvables,
-        "emails_echoues":       emails_echoues,
-    })
-
-
-@app.route("/api/professeurs/<int:prof_id>", methods=["PUT"])
-@require_auth
-@require_role("admin")
-def professeurs_update(prof_id: int):
-    p          = request.get_json(silent=True) or {}
-    nom        = (p.get("nom")    or "").strip()
-    prenom     = (p.get("prenom") or "").strip()
-    module_ids = [int(x) for x in (p.get("module_ids") or [])
-                  if str(x).lstrip("-").isdigit()]
-
-    conn = _db()
-    if not conn.execute("SELECT id FROM professeurs WHERE id=?", (prof_id,)).fetchone():
-        conn.close()
-        return jsonify({"success": False, "error": "Professeur non trouvé"}), 404
-
-    sets, vals = [], []
-    if nom:    sets.append("nom=?");    vals.append(nom)
-    if prenom: sets.append("prenom=?"); vals.append(prenom)
-    if sets:
-        vals.append(prof_id)
-        conn.execute(f"UPDATE professeurs SET {', '.join(sets)} WHERE id=?", vals)
-
-    conn.execute("DELETE FROM professeur_modules WHERE id_professeur=?", (prof_id,))
-    for mid in module_ids:
-        conn.execute(
-            "INSERT OR IGNORE INTO professeur_modules (id_professeur, id_module) VALUES (?, ?)",
-            (prof_id, mid),
-        )
-    conn.commit()
-    conn.close()
-    return jsonify({"success": True})
-
-
-@app.route("/api/professeurs/<int:prof_id>/reset-password", methods=["POST"])
-@require_auth
-@require_role("admin")
-def professeurs_reset_password(prof_id: int):
-    conn = _db()
-    prof = conn.execute(
-        "SELECT nom, prenom, email FROM professeurs WHERE id=?", (prof_id,)
-    ).fetchone()
-    if not prof:
-        conn.close()
-        return jsonify({"success": False, "error": "Professeur non trouvé"}), 404
-
-    mdp     = _gen_mot_de_passe()
-    pw_hash = _hash_password(mdp)
-    conn.execute("UPDATE professeurs SET password_hash=?, password_version='bcrypt' WHERE id=?", (pw_hash, prof_id))
-    conn.commit()
-
-    nom, prenom, email = prof["nom"], prof["prenom"], prof["email"]
-    email_envoye = False
-    try:
-        _send_email(
-            email,
-            "Réinitialisation de mot de passe — StudentTrack",
-            _html_credentials(prenom, nom, email, mdp, reset=True),
-        )
-        email_envoye = True
-    except Exception:
-        pass
-
-    conn.close()
-    return jsonify({"success": True, "email_envoye": email_envoye})
-
-
-@app.route("/api/professeurs/<int:prof_id>", methods=["DELETE"])
-@require_auth
-@require_role("admin")
-def professeurs_delete(prof_id: int):
-    conn = _db()
-    if not conn.execute("SELECT id FROM professeurs WHERE id=?", (prof_id,)).fetchone():
-        conn.close()
-        return jsonify({"success": False, "error": "Professeur non trouvé"}), 404
-
-    conn.execute("DELETE FROM professeur_modules WHERE id_professeur=?", (prof_id,))
-    conn.execute("DELETE FROM professeurs WHERE id=?", (prof_id,))
-    conn.commit()
-    conn.close()
-    return jsonify({"success": True})
-
-
-@app.route("/api/auth/professeur-login", methods=["POST"])
-@public
-def auth_professeur_login():
-    payload  = request.get_json(silent=True) or {}
-    email    = (payload.get("email")    or "").strip().lower()
-    password = (payload.get("password") or "")
-
-    if not email or not password:
-        return jsonify({"success": False, "error": "Email et mot de passe requis"}), 400
-
-    conn = _db()
-    prof = conn.execute(
-        "SELECT id, nom, prenom, email, password_hash, password_version FROM professeurs WHERE LOWER(email)=?",
-        (email,),
-    ).fetchone()
-
-    if not prof:
-        conn.close()
-        return jsonify({"success": False, "error": COMPTE_INTROUVABLE}), 401
-    if not _verify_password(password, prof["password_hash"], prof["password_version"]):
-        conn.close()
-        return jsonify({"success": False, "error": "Email ou mot de passe incorrect"}), 401
-
-    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    conn.execute("UPDATE professeurs SET last_login=? WHERE id=?", (now, prof["id"]))
-    if _needs_rehash(prof["password_hash"], prof["password_version"]):
-        # Migration progressive SHA-256 → bcrypt
-        conn.execute(
-            "UPDATE professeurs SET password_hash=?, password_version='bcrypt' WHERE id=?",
-            (_hash_password(password), prof["id"]),
-        )
-    mods = _prof_modules(conn, prof["id"])
-    conn.commit()
-    conn.close()
-
-    return jsonify({
-        "success":    True,
-        "token":      create_token("professeur", email=prof["email"], id_professeur=prof["id"]),
-        "professeur": {
-            "id":      prof["id"],
-            "nom":     prof["nom"],
-            "prenom":  prof["prenom"],
-            "email":   prof["email"],
-            "modules": mods,
-        },
-    })
-
-
 # ── Routes — Imports (backend/api/imports/) ───────────────────────────────────
 
+_admins.register(app)
+_chefs.register(app, _get_data, _verify_password)
 app.add_url_rule("/api/etudiants/import-csv", view_func=import_etudiants_csv, methods=["POST"])
 app.add_url_rule("/api/import-absences-csv",  view_func=import_absences_csv,  methods=["POST"])
 app.add_url_rule("/api/import-planning",      view_func=import_planning_route, methods=["POST"])

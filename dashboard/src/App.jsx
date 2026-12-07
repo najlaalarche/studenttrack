@@ -3,7 +3,7 @@ import Login from "./components/Login.jsx";
 import ResetPassword from "./pages/ResetPassword.jsx";
 import ChangePassword from "./pages/ChangePassword.jsx";
 import DashboardEtudiant from "./pages/etudiant/DashboardEtudiant.jsx";
-import DashboardProfesseur from "./pages/professeur/DashboardProfesseur.jsx";
+import DashboardChefFiliere from "./pages/chef/DashboardChefFiliere.jsx";
 import DashboardAdmin from "./pages/admin/DashboardAdmin.jsx";
 import { getToken, clearToken } from "./api.js";
 
@@ -90,13 +90,8 @@ export default function App() {
     return <DashboardEtudiant idEtudiant={session.data.id_etudiant} onLogout={handleLogout} />;
   }
 
-  if (session.role === "professeur") {
-    return (
-      <DashboardProfesseur
-        professeur={session.data}
-        onLogout={handleLogout}
-      />
-    );
+  if (session.role === "chef_filiere") {
+    return <DashboardChefFiliere chef={session.data} onLogout={handleLogout} />;
   }
 
   if (session.role === "administration") {
