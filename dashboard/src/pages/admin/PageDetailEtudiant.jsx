@@ -3,6 +3,14 @@ import { getEtudiant } from "../../api.js";
 import KpiCard from "../../components/KpiCard.jsx";
 import ModuleBar from "../../components/ModuleBar.jsx";
 import StatutBadge from "../../components/StatutBadge.jsx";
+import { useAnalyseIA, BoutonAnalyseIA, CarteAnalyseIA } from "../../components/AnalyseIA.jsx";
+
+// L'admin lit la version « administration » ; il peut prévisualiser ce que reçoivent les autres
+const VERSIONS_IA = [
+  { value: "admin",        label: "Administration" },
+  { value: "chef_filiere", label: "Chef de filière" },
+  { value: "etudiant",     label: "Étudiant" },
+];
 import NotesTable, { moyenneKpi } from "../../components/NotesTable.jsx";
 import {
   RadarChart, PolarGrid, PolarAngleAxis, PolarRadiusAxis,
@@ -81,6 +89,8 @@ export default function PageDetailEtudiant({ id_etudiant, onBack }) {
   const [error, setError]     = useState(null);
   const [loading, setLoading] = useState(true);
   const [tab, setTab]         = useState("modules");
+  const [versionIA, setVersionIA] = useState("admin");
+  const ia = useAnalyseIA("rapport");
 
   useEffect(() => {
     getEtudiant(id_etudiant)
@@ -111,7 +121,19 @@ export default function PageDetailEtudiant({ id_etudiant, onBack }) {
           <div style={{ fontSize: 13, color: "#64748b" }}>{p.email}</div>
           <div style={{ fontSize: 12, color: "#94a3b8", marginTop: 2 }}>{p.filiere} · {p.annee} · {p.cursus}</div>
         </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <select
+            value={versionIA} onChange={e => { setVersionIA(e.target.value); ia.fermer(); }}
+            aria-label="Version de l'analyse IA"
+            style={{ padding: "7px 10px", borderRadius: 6, border: "1px solid #E2E8F0", fontSize: 12, color: "#1e293b", backgroundColor: "#fff", cursor: "pointer" }}
+          >
+            {VERSIONS_IA.map(v => <option key={v.value} value={v.value}>Version {v.label}</option>)}
+          </select>
+          <BoutonAnalyseIA ia={ia} onClick={() => ia.lancer(id_etudiant, versionIA)} />
+        </div>
       </div>
+
+      <CarteAnalyseIA ia={ia} />
 
       {/* KPIs + Radar */}
       <div style={{ display: "flex", gap: 16, marginBottom: 24, alignItems: "stretch" }}>

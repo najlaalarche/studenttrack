@@ -32,7 +32,9 @@ from backend.agent.ia_agent import (
     send_email          as _send_email,
 )
 from backend.agent.email_agent import init_alerts_db, process_student_alerts, get_alert_history
-from backend.agent.groq_agent import analyser as analyser_ia, IAIndisponible
+from backend.agent.groq_agent import (
+    analyser as analyser_ia, rapport_etudiant as rapport_etudiant_ia, IAIndisponible, PROMPTS_RAPPORT,
+)
 from backend.database.import_notes import ensure_notes_schema, id_inscription_provisoire
 from backend.database.import_planning import (
     resume_planning, ensure_planning_schema, get_date_debut, numero_semaine,
@@ -327,15 +329,89 @@ def ia_analyse():
     payload = request.get_json(silent=True) or {}
     role    = payload.get("role")
     donnees = payload.get("data")
-    if role not in ("admin", "etudiant") or not isinstance(donnees, dict):
-        return jsonify({"erreur": "Paramètres attendus : role (admin|etudiant) et data (objet)"}), 400
+    if role != "admin" or not isinstance(donnees, dict):
+        return jsonify({"erreur": "Paramètres attendus : role (admin) et data (objet)"}), 400
     # le prompt « administration » est réservé aux comptes admin
-    if role == "admin" and g.user.get("role") != "admin":
+    if g.user.get("role") != "admin":
         return jsonify({"erreur": "Accès refusé"}), 403
     try:
         return jsonify({"analyse": analyser_ia(role, donnees)})
     except IAIndisponible as exc:  # l'app continue : le message d'indisponibilité tient lieu d'analyse
         return jsonify({"analyse": str(exc)})
+
+
+# Version du rapport selon le lecteur ; un admin peut demander les autres (aperçu)
+_VERSION_RAPPORT = {"etudiant": "etudiant", "chef_filiere": "chef_filiere", "admin": "admin"}
+
+
+def _donnees_rapport(conn, profil, version: str) -> dict:
+    """Mêmes données pour les trois versions, calculées côté serveur (pas envoyées par le navigateur)."""
+    id_int = int(profil.id_etudiant)
+    semaines = (taux_absence_cumulatif(conn, id_int) or {}).get("semaines") or []
+    perf = performance_etudiant(conn, id_int) or {}
+    alerte = [m for m in profil.modules if m.statut_exam != "AUTORISE"]
+    taux_max = max((m.taux_total for m in profil.modules), default=0.0)
+    donnees = {
+        "prenom": profil.prenom,
+        "taux_absence_cumule_pct": semaines[-1]["taux_absence"] if semaines else None,
+        "absences_non_justifiees": profil.total_abs_nj,
+        "absences_justifiees": profil.total_abs_just,
+        "moyenne_generale_sur_20": profil.moyenne_generale,
+        "moyenne_brute_sur_20": perf.get("moyenne_brute"),
+        "moyenne_nette_sur_20": perf.get("moyenne_nette"),
+        "modules_en_alerte": [
+            {"module": m.module, "statut": m.statut_exam,
+             "taux_absence_non_justifiee_pct": round(m.taux_nj, 1),
+             "taux_absence_total_pct": round(m.taux_total, 1)}
+            for m in sorted(alerte, key=lambda m: -m.taux_total)
+        ],
+    }
+    if version == "chef_filiere":
+        donnees["convocation_possible"] = taux_max >= _chefs.SEUIL_CONVOCATION
+    perdue = perf.get("taux_performance_perdue")
+    donnees["taux_performance_perdue_pct"] = round(perdue, 1) if perdue is not None else None
+    if version != "etudiant":
+        groupe = conn.execute("SELECT groupe FROM etudiants WHERE id=?", (id_int,)).fetchone()
+        donnees["nom"] = f"{profil.nom.upper()} {profil.prenom}"
+        donnees["groupe"] = (groupe[0] if groupe else None) or profil.cursus or None
+    return donnees
+
+
+@app.route("/api/ia/rapport-etudiant/<id_etudiant>", methods=["POST"])
+@require_auth
+def ia_rapport_etudiant(id_etudiant: str):
+    """Analyse IA d'un étudiant : version étudiant (lui-même), chef de filière (sa filière) ou admin."""
+    role = g.user.get("role")
+    version = _VERSION_RAPPORT.get(role)
+    if role == "admin":
+        version = (request.get_json(silent=True) or {}).get("version") or "admin"
+        if version not in PROMPTS_RAPPORT:
+            return jsonify({"erreur": "version attendue : etudiant, chef_filiere ou admin"}), 400
+    if not version or acces_etudiant_refuse(id_etudiant):
+        return jsonify({"erreur": "Accès refusé"}), 403
+
+    _, profils = _get_data()
+    profil = next((p for p in profils or [] if p.id_etudiant == str(id_etudiant)), None)
+    if not profil:
+        return jsonify({"erreur": "Étudiant non trouvé"}), 404
+
+    conn = _db()
+    try:
+        if role == "chef_filiere":  # uniquement les étudiants de sa filière
+            chef = _chefs._chef_courant(conn)
+            groupe = (conn.execute("SELECT groupe FROM etudiants WHERE id=?", (int(id_etudiant),))
+                      .fetchone() or [""])[0] or ""
+            fil = filiere_depuis_groupe([dict(r) for r in conn.execute("SELECT id, code, niveau FROM filieres")],
+                                        groupe)
+            if not chef or not fil or fil["code"] != chef["code_filiere"]:
+                return jsonify({"erreur": "Étudiant introuvable dans votre filière"}), 403
+        donnees = _donnees_rapport(conn, profil, version)
+    finally:
+        conn.close()
+    try:
+        return jsonify({"analyse": rapport_etudiant_ia(version, donnees), "version": version})
+    except IAIndisponible as exc:
+        return jsonify({"analyse": str(exc), "version": version, "indisponible": True})
 
 
 @app.route("/api/stats/taux-absence")

@@ -69,6 +69,9 @@ const _post = (url, body) =>
 
 // { analyse } — en cas d'indisponibilité, analyse contient le message d'erreur
 export const postAnalyseIA      = (role, data) => _post("/api/ia/analyse", { role, data });
+// Analyse IA d'un étudiant, données calculées par le serveur. La version suit le rôle connecté
+// (étudiant, chef de filière, admin) ; un admin peut demander "etudiant" ou "chef_filiere" en aperçu.
+export const postRapportIA      = (id, version) => _post(`/api/ia/rapport-etudiant/${id}`, version ? { version } : {});
 export const authCheckEmail    = (email) => _post("/api/auth/check-email", { email });
 // Les 3 connexions renvoient un JWT : il est mémorisé ici
 const _login = (url, body) => _post(url, body).then(res => { if (res?.success) setToken(res.token); return res; });

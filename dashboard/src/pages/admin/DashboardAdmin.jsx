@@ -197,7 +197,9 @@ function VueEnsemble() {
     (pire, f) => (!pire || f.exclu + f.averti > pire.exclu + pire.averti ? f : pire), null);
 
   function analyserIA() {
+    const semaines = tauxAbs?.semaines ?? [];
     ia.lancer({
+      semaine: semaines.length ? semaines[semaines.length - 1] : null,  // dernière semaine du planning
       kpis: {
         total_etudiants:  stats.total_etudiants,
         en_alerte:        stats.total_alertes,

@@ -200,7 +200,7 @@ export default function DashboardEtudiant({ idEtudiant, onLogout }) {
   const [loading, setLoading]   = useState(true);
   const [vue, setVue]           = useState("overview");
   const [semestre, setSemestre] = useState("S1");
-  const ia = useAnalyseIA("etudiant");
+  const ia = useAnalyseIA("rapport");
 
   useEffect(() => {
     async function load() {
@@ -235,18 +235,9 @@ export default function DashboardEtudiant({ idEtudiant, onLogout }) {
   const presence     = semaines.length > 0 ? semaines[semaines.length - 1].taux_presence : null;
   const absence      = semaines.length > 0 ? semaines[semaines.length - 1].taux_absence : null;
 
+  // Analyse IA « version étudiant » : le serveur calcule les données (absences, moyenne, modules)
   function analyserIA() {
-    ia.lancer({
-      prenom: profil.prenom,
-      taux_absence_cumule_pct: absence,
-      taux_performance_perdue_pct: perf?.taux_performance_perdue ?? null,
-      moyenne_brute: perf?.moyenne_brute ?? null,
-      moyenne_nette: perf?.moyenne_nette ?? null,
-      absences_non_justifiees: profil.total_abs_nj,
-      modules_en_alerte: profil.modules
-        .filter(m => m.statut_exam !== "AUTORISE")
-        .map(m => ({ module: m.module, statut: m.statut_exam, taux_nj_pct: m.taux_nj, taux_total_pct: m.taux_total })),
-    });
+    ia.lancer(profil.id_etudiant);
   }
 
   const titres = { overview: "Vue d'ensemble", modules: "Modules", historique: "Historique des absences" };

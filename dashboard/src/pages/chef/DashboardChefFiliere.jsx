@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { convoquerEtudiant, getChefEtudiants } from "../../api.js";
 import StatutBadge from "../../components/StatutBadge.jsx";
+import { useAnalyseIA, CarteAnalyseIA } from "../../components/AnalyseIA.jsx";
 
 const ANNEES  = ["1ère année", "2ème année", "3ème année"];
 const STATUTS = [
@@ -59,6 +60,14 @@ export default function DashboardChefFiliere({ chef: chefSession, onLogout }) {
   const [error, setError]     = useState(null);
   const [msg, setMsg]         = useState(null);
   const [envoi, setEnvoi]     = useState(null);  // id de l'étudiant en cours de convocation
+  const [iaPour, setIaPour]   = useState(null);  // id de l'étudiant dont l'analyse IA est affichée
+  const ia = useAnalyseIA("rapport");
+
+  function analyserIA(e) {
+    if (iaPour === e.id_etudiant && !ia.loading) { setIaPour(null); ia.fermer(); return; }  // 2e clic : referme
+    setIaPour(e.id_etudiant);
+    ia.lancer(e.id_etudiant);
+  }
 
   const [annee, setAnnee]               = useState("Tous");
   const [filtreStatut, setFiltreStatut] = useState("Tous");
@@ -206,7 +215,8 @@ export default function DashboardChefFiliere({ chef: chefSession, onLogout }) {
                 {displayed.length === 0 ? (
                   <tr><td colSpan={6} style={{ ...S.td, textAlign: "center", color: "#64748b" }}>Aucun étudiant</td></tr>
                 ) : displayed.map((e, i) => (
-                  <tr key={e.id_etudiant} style={{ backgroundColor: i % 2 === 0 ? "#FFFFFF" : "#F8FAFC" }}>
+                  <Fragment key={e.id_etudiant}>
+                  <tr style={{ backgroundColor: i % 2 === 0 ? "#FFFFFF" : "#F8FAFC" }}>
                     <td style={S.td}>
                       <div style={{ fontWeight: 600 }}>{e.prenom} {e.nom}</div>
                       <div style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>{e.email}</div>
@@ -224,6 +234,18 @@ export default function DashboardChefFiliere({ chef: chefSession, onLogout }) {
                       {e.convoque_le && <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 4 }}>le {formatDate(e.convoque_le)}</div>}
                     </td>
                     <td style={{ ...S.td, textAlign: "right", whiteSpace: "nowrap" }}>
+                      <button
+                        onClick={() => analyserIA(e)}
+                        disabled={ia.loading}
+                        title="Synthèse IA de la situation et action suggérée"
+                        style={{
+                          padding: "5px 12px", borderRadius: 6, fontSize: 12, fontWeight: 600, marginRight: e.convocable ? 6 : 0,
+                          cursor: ia.loading ? "not-allowed" : "pointer", backgroundColor: "#FFFFFF",
+                          color: "#1e3a5f", border: "1px solid rgba(30,58,95,0.35)",
+                        }}
+                      >
+                        ✨ {iaPour === e.id_etudiant && ia.loading ? "Analyse…" : "Analyse IA"}
+                      </button>
                       {e.convocable && (
                         <button
                           onClick={() => handleConvoquer(e)}
@@ -244,6 +266,14 @@ export default function DashboardChefFiliere({ chef: chefSession, onLogout }) {
                       )}
                     </td>
                   </tr>
+                  {iaPour === e.id_etudiant && (ia.loading || ia.analyse || ia.erreur) && (
+                    <tr>
+                      <td colSpan={6} style={{ padding: "12px 14px 0", borderBottom: "1px solid #E2E8F0" }}>
+                        <CarteAnalyseIA ia={{ ...ia, fermer: () => { setIaPour(null); ia.fermer(); } }} />
+                      </td>
+                    </tr>
+                  )}
+                  </Fragment>
                 ))}
               </tbody>
             </table>
