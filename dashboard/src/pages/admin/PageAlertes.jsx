@@ -17,15 +17,24 @@ function StatutBadge({ statut }) {
     EXCLU:    { bg: "rgba(239,68,68,0.1)",   border: "rgba(239,68,68,0.35)",   color: "#dc2626" },
     AVERTI:   { bg: "rgba(245,158,11,0.1)",  border: "rgba(245,158,11,0.35)",  color: "#d97706" },
     AUTORISE: { bg: "rgba(141,198,63,0.1)",  border: "rgba(141,198,63,0.35)",  color: "#5a9e14" },
+    CONVOQUE: { bg: "rgba(124,58,237,0.1)",  border: "rgba(124,58,237,0.35)",  color: "#7c3aed" },
   }[statut] || { bg: "#f1f5f9", border: "#e2e8f0", color: "#64748b" };
   return (
     <span style={{
       fontSize: 10, fontWeight: 700, padding: "2px 8px", borderRadius: 99,
       backgroundColor: cfg.bg, border: `1px solid ${cfg.border}`, color: cfg.color,
       textTransform: "uppercase", letterSpacing: "0.05em",
-    }}>{statut === "AUTORISE" ? "Rien à signaler" : statut}</span>
+    }}>{{ AUTORISE: "Rien à signaler", CONVOQUE: "Convoqué" }[statut] || statut}</span>
   );
 }
+
+const TYPES = [
+  { key: "Tous",        label: "Tous" },
+  { key: "alerte",      label: "Alerte" },
+  { key: "exclusion",   label: "Exclusion" },
+  { key: "convocation", label: "Convocation" },
+];
+const COULEUR_TYPE = { alerte: "#f59e0b", exclusion: "#ef4444", convocation: "#7c3aed" };
 
 function FilterBtn({ active, onClick, children }) {
   return (
@@ -42,7 +51,7 @@ export default function PageHistoriqueAlertes() {
   const [alertes, setAlertes]         = useState([]);
   const [loading, setLoading]         = useState(true);
   const [error, setError]             = useState(null);
-  const [filtreStatut, setFiltreStatut] = useState("Tous");
+  const [filtreType, setFiltreType]   = useState("Tous");
   const [filtreEnvoi, setFiltreEnvoi] = useState("Tous");
 
   useEffect(() => {
@@ -57,7 +66,7 @@ export default function PageHistoriqueAlertes() {
   }, []);
 
   const displayed = alertes.filter(a => {
-    if (filtreStatut !== "Tous" && a.statut !== filtreStatut) return false;
+    if (filtreType !== "Tous" && a.type !== filtreType) return false;
     if (filtreEnvoi === "Envoyé" && !a.envoye_auto) return false;
     if (filtreEnvoi === "En attente" && a.envoye_auto) return false;
     return true;
@@ -79,9 +88,9 @@ export default function PageHistoriqueAlertes() {
       {/* Filtres */}
       <div style={{ display: "flex", gap: 16, marginBottom: 20, flexWrap: "wrap" }}>
         <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-          <span style={{ fontSize: 11, fontWeight: 600, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>Statut</span>
-          {["Tous", "AVERTI", "EXCLU"].map(s => (
-            <FilterBtn key={s} active={filtreStatut === s} onClick={() => setFiltreStatut(s)}>{s}</FilterBtn>
+          <span style={{ fontSize: 11, fontWeight: 600, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>Type</span>
+          {TYPES.map(t => (
+            <FilterBtn key={t.key} active={filtreType === t.key} onClick={() => setFiltreType(t.key)}>{t.label}</FilterBtn>
           ))}
         </div>
         <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
@@ -107,7 +116,7 @@ export default function PageHistoriqueAlertes() {
             backgroundColor: "#FFFFFF", border: "1px solid #E2E8F0",
             borderRadius: 8, padding: "24px",
             boxShadow: "0 1px 3px rgba(0,0,0,0.08)",
-            borderLeft: a.statut === "EXCLU" ? "4px solid #ef4444" : a.statut === "AVERTI" ? "4px solid #f59e0b" : "4px solid #8DC63F",
+            borderLeft: `4px solid ${COULEUR_TYPE[a.type] || "#8DC63F"}`,
           }}>
             {/* En-tête */}
             <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", marginBottom: 16 }}>
@@ -122,7 +131,9 @@ export default function PageHistoriqueAlertes() {
                   {a.module_nom ? ` · ${a.module_nom}` : ""}
                 </div>
                 <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 3 }}>
-                  NJ : {(a.taux_nj ?? 0).toFixed(1)}% &nbsp;|&nbsp; Total : {(a.taux_total ?? 0).toFixed(1)}%
+                  {a.type === "convocation"
+                    ? <>Taux d'absence : {(a.taux_total ?? 0).toFixed(1)}%{a.expediteur ? ` · Envoyée par ${a.expediteur}` : ""}</>
+                    : <>NJ : {(a.taux_nj ?? 0).toFixed(1)}% &nbsp;|&nbsp; Total : {(a.taux_total ?? 0).toFixed(1)}%</>}
                 </div>
               </div>
 
@@ -132,14 +143,14 @@ export default function PageHistoriqueAlertes() {
                   fontSize: 11, fontWeight: 600, padding: "5px 12px", borderRadius: 99, whiteSpace: "nowrap",
                   backgroundColor: "rgba(141,198,63,0.12)", border: "1px solid rgba(141,198,63,0.4)", color: "#5a9e14",
                 }}>
-                  ✓ Envoyé automatiquement{a.envoye_le ? ` le ${a.envoye_le.slice(0, 16)}` : ""}
+                  ✓ {a.type === "convocation" ? "Envoyée" : "Envoyé automatiquement"}{a.envoye_le ? ` le ${a.envoye_le.slice(0, 16)}` : ""}
                 </span>
               ) : (
                 <span style={{
                   fontSize: 11, fontWeight: 600, padding: "5px 12px", borderRadius: 99,
                   backgroundColor: "rgba(245,158,11,0.1)", border: "1px solid rgba(245,158,11,0.35)", color: "#d97706",
                 }}>
-                  ⏳ En attente
+                  {a.type === "convocation" ? "✕ Échec de l'envoi" : "⏳ En attente"}
                 </span>
               )}
             </div>

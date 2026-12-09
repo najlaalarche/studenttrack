@@ -111,6 +111,16 @@ def _normalize(s) -> str:
     return re.sub(r"[^a-z0-9]", "", s.lower())
 
 
+# Une séance commune peut lister plusieurs groupes : "IMS2G1, IMS2G2", "SL3G1_B SL3G2_B".
+# Un code groupe ne contient jamais d'espace, donc on découpe aussi sur les blancs.
+_SEPARATEURS_GROUPES = re.compile(r"[,;/+\s]+")
+
+
+def groupes_seance(groupe) -> set[str]:
+    """Codes groupe (majuscules) contenus dans une cellule Groupe du planning."""
+    return {g.strip().upper() for g in _SEPARATEURS_GROUPES.split(str(groupe or "")) if g.strip()}
+
+
 def _texte(v) -> str | None:
     if v is None or (isinstance(v, float) and v != v):
         return None
@@ -199,7 +209,7 @@ def import_planning(path, date_debut: date | None = None, db_path=None) -> dict:
         if cur.rowcount:
             stats["seances_ajoutees"] += 1
             semaines.add(semaine)
-            groupes.add(groupe.upper())
+            groupes.update(groupes_seance(groupe))
         else:
             stats["doublons_ignores"] += 1
 

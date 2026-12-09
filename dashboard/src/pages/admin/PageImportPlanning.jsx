@@ -74,7 +74,7 @@ export default function PageImportPlanning() {
       <ImportControls file={file} imp={imp} onImport={() => imp.run("/api/import-planning", file, dateDebut ? { date_debut: dateDebut } : {})} />
 
       {result && (
-        <ResultCard title="✓ Import du planning terminé">
+        <ResultCard title="✓ Import du planning terminé" result={result}>
           <ResultLine icon="📄" label="Lignes traitées" value={result.lignes_traitees} color="#1e293b" />
           <ResultLine icon="➕" label="Séances ajoutées" value={result.seances_ajoutees} color="#1a3a6b" />
           <ResultLine icon="⏭" label="Doublons ignorés" value={result.doublons_ignores} color="#64748b" />
